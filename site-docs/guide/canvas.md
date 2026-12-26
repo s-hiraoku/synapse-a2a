@@ -21,7 +21,7 @@ Synapse Canvas is a shared visual output surface for agents. When an agent needs
 synapse canvas serve [--port 3000] [--no-open]
 ```
 
-This starts the Canvas server and opens `http://localhost:3000` in your browser. The server auto-starts in the background when you post your first card, so explicit `serve` is optional.
+This starts the Canvas server and opens `http://localhost:3000` in your browser. The server auto-starts in the background when you post your first card, so explicit `serve` is optional. It listens on `127.0.0.1` only; to open it from another machine, use an SSH tunnel (`ssh -L 3000:127.0.0.1:3000 <host>`).
 
 ### Post Content
 

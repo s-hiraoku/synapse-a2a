@@ -7,7 +7,7 @@ Extracted from synapse/a2a_compat.py for modularity.
 
 from typing import Any, Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 # Task state mapping from Google A2A spec
 TaskState = Literal[
@@ -79,6 +79,8 @@ class Task(BaseModel):
     updated_at: str
     context_id: str | None = None
     metadata: dict[str, Any] = {}
+    # Hash of the API key that created the task; never sent to clients
+    owner: str | None = Field(default=None, exclude=True)
 
 
 class SendMessageRequest(BaseModel):

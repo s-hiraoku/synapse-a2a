@@ -7,6 +7,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.36.0] - 2026-12-26
+
+This release closes several security issues in how agent and Canvas servers accept requests. Upgrading is recommended for everyone.
+
+### Security
+
+- `synapse <agent>`, the Canvas server, and the gRPC server now listen on `127.0.0.1` instead of all interfaces. To accept connections from another machine, run `python -m synapse.server --profile <profile> --port <port> --host 0.0.0.0` with authentication enabled, or use an SSH tunnel. Restart running agents and run `synapse canvas restart` after upgrading, because processes that are already running keep the old address.
+- With authentication enabled, a task can be read, listed, changed, or replied to only with the API key that created it, or from localhost. Other keys get `404`. A remote caller can no longer add to a finished task through `in_reply_to` (`409`).
+- `GET /status` and the `/canvas/cards` endpoints of the agent server now require an API key when authentication is enabled.
+- The Canvas and agent servers reject requests that other websites make through the user's browser: cross-origin writes, and localhost connections with a foreign `Host` header (DNS rebinding), get `403`.
+- Documented that one agent session serves one trusted user: the terminal and the agent's memory are shared between API keys.
+
+### Added
+
+- Workflow DAG scheduling with `depends_on` and `condition`, and a workflow editor in Canvas (create, edit, delete, import, export) (#726)
+- `synapse agents set/unset/roles` commands and `agents.json` profile defaults, applied when starting `synapse <profile>` (#726)
+- Probabilistic recall over task history, and project-adaptive learnings for saved agent definitions (#726)
+- Shared session publish/import through `SYNAPSE_SHARED_SESSION_DIR` (#726)
+- `synapse skills create --launch-agent` to scaffold a skill and start an agent on it (#726)
+- Codex plugin metadata (#720)
+
+### Changed
+
+- `synapse list` watch mode selects with up/down or 1-9, jumps with Enter or `j`, and kills with `k` after confirmation (#726)
+- Default `synapse list` columns are reordered so that transport and the current task stay visible in narrow terminals (#720)
+
+### Fixed
+
+- Background and Canvas workflow runs now execute the child steps of a `subworkflow` (#728)
+- `synapse agents roles create` rejects role names that would write outside `.synapse/roles` (#728)
+- Explicit file-safety database paths take precedence over user settings, and optional instruction files stay project-local (#720)
+
 ## [0.35.0] - 2026-05-02
 
 This release fixes a cluster of multi-agent dogfooding bugs surfaced while shipping 0.34.0: a port-allocation race that silently lost one of two parallel spawns (#715), a misleading `synapse kill` recovery hint when the worktree branch already had an open PR (#714), and runtime artifacts under `.synapse/` and `.claude/worktrees/` that polluted `git status` (#713).
@@ -3697,7 +3729,8 @@ See v0.3.14 for reply PTY injection, CURRENT column, and history default changes
 - External agent connectivity vision document
 - PyPI publishing instructions
 
-[Unreleased]: https://github.com/s-hiraoku/synapse-a2a/compare/v0.35.0...HEAD
+[Unreleased]: https://github.com/s-hiraoku/synapse-a2a/compare/v0.36.0...HEAD
+[0.36.0]: https://github.com/s-hiraoku/synapse-a2a/compare/v0.35.0...v0.36.0
 [0.35.0]: https://github.com/s-hiraoku/synapse-a2a/compare/v0.34.0...v0.35.0
 [0.34.0]: https://github.com/s-hiraoku/synapse-a2a/compare/v0.33.0...v0.34.0
 [0.33.0]: https://github.com/s-hiraoku/synapse-a2a/compare/v0.32.0...v0.33.0

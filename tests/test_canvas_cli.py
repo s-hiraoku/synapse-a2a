@@ -573,7 +573,7 @@ class TestCanvasServe:
         assert calls["app_created"] is True
         assert calls["run"] == {
             "app": "app",
-            "host": "0.0.0.0",
+            "host": "127.0.0.1",
             "port": 4310,
             "log_level": "warning",
         }

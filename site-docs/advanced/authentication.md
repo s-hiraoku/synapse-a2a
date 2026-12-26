@@ -65,6 +65,27 @@ curl -H "X-API-Key: <api-key>" \
   -d '...'
 ```
 
+## Network Exposure
+
+`synapse <agent>`, `synapse start`, and the Canvas server listen on `127.0.0.1` only. To accept connections from another machine, start the server directly and turn on authentication:
+
+```bash
+export SYNAPSE_AUTH_ENABLED=true
+export SYNAPSE_API_KEYS="key1"
+python -m synapse.server --profile claude --port 8100 --host 0.0.0.0
+```
+
+An SSH tunnel also works, including for Canvas, which has no authentication of its own: `ssh -L 3000:127.0.0.1:3000 <host>`. The gRPC server has no authentication either and always listens on `127.0.0.1`.
+
+!!! warning "Reverse proxies"
+    Requests forwarded by a proxy on the same machine come from localhost and skip authentication by default. Set `SYNAPSE_ALLOW_LOCALHOST=false` when you use one. Without it, requests that carry the public host name are rejected with `403`. Do not put Canvas behind a proxy that does not authenticate users.
+
+## Trust Model
+
+One agent session serves one trusted user. Tasks belong to the API key that created them: another key gets a `404` for them, in every task route and in `in_reply_to`. Localhost callers can access every task.
+
+The terminal session itself is shared. The agent remembers earlier messages, whatever their `context_id`, and task output is taken from the shared screen, so a task can contain text from another key's messages. Any valid key can also read the screen (`/status`, `/debug/pty`) and type into it (`/pty/write`). Give keys for one agent only to people who may see and do everything that agent can. Run a separate agent for each user who must be isolated.
+
 ## Key Features
 
 - **SHA-256 hashing**: Keys are stored as hashes, not plaintext

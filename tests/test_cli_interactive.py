@@ -84,6 +84,15 @@ class TestCmdRunInteractive:
         # Check Interactive Run
         mock_dependencies["controller"].run_interactive.assert_called_once()
 
+    def test_run_interactive_listens_on_loopback(self, mock_dependencies):
+        """The agent server must not be reachable from other machines."""
+        with patch("synapse.cli.time.sleep"), patch("uvicorn.run") as run:
+            cmd_run_interactive("test_profile", 8100)
+            for call in mock_dependencies["thread"].call_args_list:
+                call.kwargs["target"]()
+
+        assert run.call_args.kwargs["host"] == "127.0.0.1"
+
     def test_run_interactive_uses_interactive_role_for_controller(
         self, mock_dependencies
     ):

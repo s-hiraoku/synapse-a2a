@@ -33,6 +33,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.middleware.base import BaseHTTPMiddleware
 
 from synapse import __version__
+from synapse.browser_guard import BrowserGuardMiddleware
 from synapse.canvas import CANVAS_CSS_FILES, CANVAS_JS_FILES, compute_asset_hash
 from synapse.canvas.routes.admin import admin_router
 from synapse.canvas.routes.cards import cards_router
@@ -835,6 +836,7 @@ def create_app(db_path: str | None = None) -> FastAPI:
             await task
 
     app = FastAPI(title="Synapse Canvas", lifespan=lifespan)
+    app.add_middleware(BrowserGuardMiddleware)
 
     # Store reference for access in endpoints
     app.state.store = store

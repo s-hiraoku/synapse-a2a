@@ -1608,7 +1608,7 @@ def cmd_canvas_serve(args: argparse.Namespace) -> None:
             target=_wait_and_open_browser, args=(url,), daemon=True
         ).start()
     print(f"Starting Canvas server on http://localhost:{port}")
-    uvicorn.run(app, host="0.0.0.0", port=port, log_level="warning")
+    uvicorn.run(app, host="127.0.0.1", port=port, log_level="warning")
 
 
 def cmd_canvas_post(args: argparse.Namespace) -> None:
@@ -2536,7 +2536,7 @@ def cmd_run_interactive(
 
         # Setup TCP server
         def run_tcp_server() -> None:
-            uvicorn.run(app, host="0.0.0.0", port=port, log_level="warning")
+            uvicorn.run(app, host="127.0.0.1", port=port, log_level="warning")
 
         tcp_thread = threading.Thread(target=run_tcp_server, daemon=True)
         tcp_thread.start()
