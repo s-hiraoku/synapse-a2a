@@ -739,16 +739,18 @@ Agents run on separate machines with authentication and external agent registrat
 # Machine A: Claude manager
 export SYNAPSE_AUTH_ENABLED=true
 export SYNAPSE_API_KEYS="shared-secret-key"
-synapse claude --delegate-mode
+python -m synapse.server --profile claude --port 8100 --host 0.0.0.0
 
 # Machine B: Gemini worker
 export SYNAPSE_AUTH_ENABLED=true
 export SYNAPSE_API_KEYS="shared-secret-key"
-synapse gemini
+python -m synapse.server --profile gemini --port 8110 --host 0.0.0.0
 
 # Register cross-machine agents
 synapse external add https://machine-b:8110 --alias remote-gemini
 ```
+
+`synapse <agent>` listens on `127.0.0.1` only, so agents that other machines connect to must be started with `python -m synapse.server --host`. See [Network Exposure](authentication.md#network-exposure).
 
 !!! note "Network Requirements"
     Ensure the agent ports (8100-8149) are accessible between machines. Use a VPN or private network for security.
@@ -762,7 +764,7 @@ synapse external add https://machine-b:8110 --alias remote-gemini
     services:
       claude-agent:
         image: synapse-a2a:latest
-        command: synapse claude --port 8100
+        command: --profile claude --port 8100 --host 0.0.0.0
         ports:
           - "8100:8100"
         environment:
@@ -775,7 +777,7 @@ synapse external add https://machine-b:8110 --alias remote-gemini
 
       gemini-agent:
         image: synapse-a2a:latest
-        command: synapse gemini --port 8110
+        command: --profile gemini --port 8110 --host 0.0.0.0
         ports:
           - "8110:8110"
         environment:
@@ -801,7 +803,7 @@ synapse external add https://machine-b:8110 --alias remote-gemini
     # Create workspace directory
     RUN mkdir -p /workspace
 
-    ENTRYPOINT ["synapse"]
+    ENTRYPOINT ["python", "-m", "synapse.server"]
     ```
 
 ### CI/CD Integration

@@ -351,7 +351,8 @@ def create_grpc_server(
     if a2a_pb2_grpc is not None:
         a2a_pb2_grpc.add_A2AServiceServicer_to_server(servicer, server)
 
-    server.add_insecure_port(f"[::]:{grpc_port}")
+    # The gRPC service has no authentication, so keep it on this machine.
+    server.add_insecure_port(f"127.0.0.1:{grpc_port}")
 
     logger.info(f"gRPC server configured on port {grpc_port}")
 

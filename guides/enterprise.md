@@ -885,12 +885,18 @@ export SYNAPSE_API_KEYS=new-key
 # ローカルのみ（デフォルト）
 synapse claude --port 8100
 
-# 全インターフェースで待ち受けたい場合（CLI では未対応）
+# 全インターフェースで待ち受けたい場合（CLI では未対応。必ず認証を有効にする）
 python -m synapse.server --profile claude --port 8100 --host 0.0.0.0
 
 # 本番環境ではリバースプロキシ推奨
 # nginx → synapse (localhost)
+# プロキシ経由のリクエストは localhost 扱いになるため、認証を効かせるには必須
+export SYNAPSE_ALLOW_LOCALHOST=false
 ```
+
+Canvas サーバーと gRPC サーバーには認証がなく、`127.0.0.1` でのみ待ち受けます。別のマシンから Canvas を使う場合は SSH トンネル（`ssh -L 3000:127.0.0.1:3000 <host>`）を使ってください。
+
+1つのエージェントセッションは、信頼できる1人の利用者のためのものです。タスクは作成した API キーごとに分離されますが、端末の画面とエージェントの記憶は全員で共有されます。利用者を分離したい場合は、利用者ごとに別のエージェントを起動してください。
 
 ### ログ設定
 

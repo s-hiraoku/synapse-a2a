@@ -359,7 +359,7 @@ curl -X POST http://localhost:8100/history/update \
 
 ### GET /status
 
-Returns the current agent status and a tail of recent PTY output (last 2000 characters).
+Returns the current agent status and a tail of recent PTY output (last 2000 characters). Requires an API key when authentication is enabled, except from localhost by default.
 
 ```bash
 curl http://localhost:8100/status

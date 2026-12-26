@@ -15,7 +15,7 @@ import os
 import sys
 import threading
 import time
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any, Literal
@@ -34,7 +34,7 @@ from synapse._pty_sanitize import (
 )
 from synapse.a2a_client import get_client
 from synapse.a2a_formatting import format_artifact_text as _format_artifact_text
-from synapse.auth import require_auth
+from synapse.auth import APIKeyInfo, require_auth
 from synapse.config import (
     AGENT_READY_TIMEOUT,
     CONTEXT_RECENT_SIZE,
@@ -518,6 +518,51 @@ def _select_response_context(
     if best_cleaned:
         return best_cleaned
     return cleaned_candidates[0] if cleaned_candidates else ""
+
+
+_TERMINAL_TASK_STATES = ("completed", "failed", "canceled")
+
+
+def _caller_owner(caller: APIKeyInfo | None) -> str | None:
+    """Return the task owner for a caller.
+
+    ``None`` means a trusted local caller, or authentication is disabled.
+    """
+    return caller.key_hash if caller else None
+
+
+def _get_caller_task(task_id: str, caller: APIKeyInfo | None) -> Task:
+    """Return a task the caller may access.
+
+    Another key's task gives the same 404 as an unknown ID, so that a caller
+    cannot probe for task IDs.
+    """
+    task = task_store.get(task_id)
+    if not task or (caller is not None and task.owner != caller.key_hash):
+        raise HTTPException(status_code=404, detail="Task not found")
+    return task
+
+
+def _caller_can_access_reply(
+    target: Mapping[str, Any], caller: APIKeyInfo | None
+) -> bool:
+    """Whether a reply-stack entry belongs to a task the caller created."""
+    if caller is None:
+        return True
+    task = task_store.get(target.get("receiver_task_id") or "")
+    return task is not None and task.owner == caller.key_hash
+
+
+def _find_reply_target(
+    sender_id: str | None, caller: APIKeyInfo | None
+) -> dict[str, Any] | None:
+    """Return the newest reply target the caller may access."""
+    for target in reversed(get_reply_stack().list_targets()):
+        if sender_id and target["sender_id"] != sender_id:
+            continue
+        if _caller_can_access_reply(target, caller):
+            return target
+    return None
 
 
 def _find_active_working_task() -> Task | None:
@@ -1369,7 +1414,9 @@ def create_a2a_router(
         controller.on_status_change(_on_status_change)
 
     async def _send_task_message(
-        request: SendMessageRequest, priority: int = 3
+        request: SendMessageRequest,
+        priority: int = 3,
+        caller: APIKeyInfo | None = None,
     ) -> SendMessageResponse:
         """Create a task and send message to controller with optional priority."""
         # Extract text from message parts
@@ -1430,6 +1477,7 @@ def create_a2a_router(
                     escalation_task = task_store.create(
                         request.message,
                         request.context_id,
+                        owner=_caller_owner(caller),
                         metadata={
                             **metadata,
                             "handled_by_approval_gate": True,
@@ -1457,6 +1505,7 @@ def create_a2a_router(
                 escalation_task = task_store.create(
                     request.message,
                     request.context_id,
+                    owner=_caller_owner(caller),
                     metadata={
                         **metadata,
                         "handled_by_approval_gate": True,
@@ -1491,6 +1540,7 @@ def create_a2a_router(
                 escalation_task = task_store.create(
                     request.message,
                     request.context_id,
+                    owner=_caller_owner(caller),
                     metadata={
                         **metadata,
                         "handled_by_approval_gate": False,
@@ -1508,13 +1558,23 @@ def create_a2a_router(
         if in_reply_to:
             # Support prefix match for short IDs from PTY display
             try:
-                existing_task = task_store.get_by_prefix(in_reply_to)
+                existing_task = task_store.get_by_prefix(
+                    in_reply_to, owner=_caller_owner(caller)
+                )
             except ValueError as e:
                 # Ambiguous prefix - multiple tasks match
                 raise HTTPException(status_code=400, detail=str(e)) from e
 
             if not existing_task:
                 raise HTTPException(status_code=404, detail="Task not found")
+
+            # Local agents may send follow-up replies, but a remote key holder
+            # must not rewrite a task that has already finished.
+            if caller is not None and existing_task.status in _TERMINAL_TASK_STATES:
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"Task is already {existing_task.status}",
+                )
 
             # Use the full task ID for subsequent operations
             full_task_id = existing_task.id
@@ -1618,7 +1678,10 @@ def create_a2a_router(
             :SENT_MESSAGE_COMPARE_LEN
         ]
         task = task_store.create(
-            request.message, request.context_id, metadata=task_metadata
+            request.message,
+            request.context_id,
+            metadata=task_metadata,
+            owner=_caller_owner(caller),
         )
 
         # Update to working
@@ -1844,7 +1907,7 @@ def create_a2a_router(
 
     @router.post("/tasks/send", response_model=SendMessageResponse)
     async def send_message(  # noqa: B008
-        request: SendMessageRequest, _: Any = Depends(require_auth)
+        request: SendMessageRequest, caller: APIKeyInfo | None = Depends(require_auth)
     ) -> SendMessageResponse:
         """
         Send a message to the agent (Google A2A compatible).
@@ -1852,11 +1915,11 @@ def create_a2a_router(
         Creates a task and sends the message content to the CLI via PTY.
         Requires authentication when SYNAPSE_AUTH_ENABLED=true.
         """
-        return await _send_task_message(request)
+        return await _send_task_message(request, caller=caller)
 
     @router.post("/tasks/create", response_model=CreateTaskResponse)
     async def create_task(  # noqa: B008
-        request: CreateTaskRequest, _: Any = Depends(require_auth)
+        request: CreateTaskRequest, caller: APIKeyInfo | None = Depends(require_auth)
     ) -> CreateTaskResponse:
         """
         Create a task without sending to PTY.
@@ -1870,15 +1933,18 @@ def create_a2a_router(
         task = task_store.create(
             request.message,
             metadata=request.metadata,
+            owner=_caller_owner(caller),
         )
         task_store.update_status(task.id, "working")
         return CreateTaskResponse(task=task)
 
     @router.post("/history/update")
     async def update_history(  # noqa: B008
-        request: HistoryUpdateRequest, _: Any = Depends(require_auth)
+        request: HistoryUpdateRequest, caller: APIKeyInfo | None = Depends(require_auth)
     ) -> dict[str, Any]:
         """Update an existing history observation by task ID."""
+        if caller is not None:
+            _get_caller_task(request.task_id, caller)
         updated = history_manager.update_observation_status(
             task_id=request.task_id,
             status=request.status,
@@ -1906,9 +1972,10 @@ def create_a2a_router(
     async def record_explicit_reply(
         task_id: str,
         request: ExplicitReplyRequest,
-        _: Any = Depends(require_auth),
+        caller: APIKeyInfo | None = Depends(require_auth),
     ) -> Task:
         """Record an explicit synapse reply on the receiver's local task."""
+        _get_caller_task(task_id, caller)
         updated = task_store.record_explicit_reply(
             task_id,
             message=request.message,
@@ -2025,12 +2092,10 @@ def create_a2a_router(
     async def approve_task(
         task_id: str,
         request: ApproveRejectRequest | None = None,
-        _: Any = Depends(require_auth),
+        caller: APIKeyInfo | None = Depends(require_auth),
     ) -> dict[str, Any]:
         """Approve a plan for a task."""
-        task = task_store.get(task_id)
-        if not task:
-            raise HTTPException(status_code=404, detail="Task not found")
+        _get_caller_task(task_id, caller)
 
         task_store.update_status(task_id, "working")
         _sync_registry_input_required_tasks(
@@ -2066,12 +2131,10 @@ def create_a2a_router(
     async def reject_task(
         task_id: str,
         request: ApproveRejectRequest | None = None,
-        _: Any = Depends(require_auth),
+        caller: APIKeyInfo | None = Depends(require_auth),
     ) -> dict[str, Any]:
         """Reject a plan for a task."""
-        task = task_store.get(task_id)
-        if not task:
-            raise HTTPException(status_code=404, detail="Task not found")
+        _get_caller_task(task_id, caller)
 
         reason = request.reason if request else ""
         task_store.update_status(task_id, "input_required")
@@ -2105,12 +2168,10 @@ def create_a2a_router(
         return {"rejected": True, "task_id": task_id, "reason": reason}
 
     async def _handle_permission_decision(
-        task_id: str, response_text: str, label: str
+        task_id: str, response_text: str, label: str, caller: APIKeyInfo | None
     ) -> dict[str, Any]:
         """Shared logic for permission approve/deny endpoints."""
-        task = task_store.get(task_id)
-        if not task:
-            raise HTTPException(status_code=404, detail="Task not found")
+        task = _get_caller_task(task_id, caller)
         if task.status != "input_required":
             raise HTTPException(
                 status_code=400, detail="Task is not awaiting permission input"
@@ -2143,25 +2204,31 @@ def create_a2a_router(
     @router.post("/tasks/{task_id}/permission/approve")
     async def approve_permission(
         task_id: str,
-        _: Any = Depends(require_auth),
+        caller: APIKeyInfo | None = Depends(require_auth),
     ) -> dict[str, Any]:
         """Approve a runtime permission prompt for an input_required task."""
-        return await _handle_permission_decision(task_id, approve_response, "approved")
+        return await _handle_permission_decision(
+            task_id, approve_response, "approved", caller
+        )
 
     @router.post("/tasks/{task_id}/permission/deny")
     async def deny_permission(
         task_id: str,
-        _: Any = Depends(require_auth),
+        caller: APIKeyInfo | None = Depends(require_auth),
     ) -> dict[str, Any]:
         """Deny a runtime permission prompt for an input_required task."""
-        return await _handle_permission_decision(task_id, deny_response, "denied")
+        return await _handle_permission_decision(
+            task_id, deny_response, "denied", caller
+        )
 
     # --------------------------------------------------------
     # Task Management (continued)
     # --------------------------------------------------------
 
     @router.get("/tasks/{task_id}", response_model=Task)
-    async def get_task(task_id: str, _: Any = Depends(require_auth)) -> Task:  # noqa: B008
+    async def get_task(
+        task_id: str, caller: APIKeyInfo | None = Depends(require_auth)
+    ) -> Task:  # noqa: B008
         """
         Get task status and results.
 
@@ -2169,9 +2236,7 @@ def create_a2a_router(
         Detects errors in CLI output and sets failed status accordingly.
         Requires authentication when SYNAPSE_AUTH_ENABLED=true.
         """
-        task = task_store.get(task_id)
-        if not task:
-            raise HTTPException(status_code=404, detail="Task not found")
+        task = _get_caller_task(task_id, caller)
 
         # Update status based on controller state
         if controller and task.status == "working":
@@ -2240,17 +2305,17 @@ def create_a2a_router(
 
     @router.get("/tasks", response_model=list[Task])
     async def list_tasks(  # noqa: B008
-        context_id: str | None = None, _: Any = Depends(require_auth)
+        context_id: str | None = None, caller: APIKeyInfo | None = Depends(require_auth)
     ) -> list[Task]:
         """List all tasks, optionally filtered by context. Requires authentication."""
-        return task_store.list_tasks(context_id)
+        return task_store.list_tasks(context_id, owner=_caller_owner(caller))
 
     @router.post("/tasks/{task_id}/cancel")
     async def cancel_task(
         task_id: str,
         mode: str = "auto",
         repeat: int = 1,
-        _: Any = Depends(require_auth),
+        caller: APIKeyInfo | None = Depends(require_auth),
     ) -> dict[str, str]:  # noqa: B008
         """
         Cancel a running task.
@@ -2258,9 +2323,7 @@ def create_a2a_router(
         Sends a profile-driven interrupt to the CLI process (Synapse extension).
         Requires authentication when SYNAPSE_AUTH_ENABLED=true.
         """
-        task = task_store.get(task_id)
-        if not task:
-            raise HTTPException(status_code=404, detail="Task not found")
+        task = _get_caller_task(task_id, caller)
 
         if task.status not in ["submitted", "working"]:
             raise HTTPException(
@@ -2310,7 +2373,7 @@ def create_a2a_router(
 
     @router.get("/tasks/{task_id}/subscribe")
     async def subscribe_to_task(  # noqa: B008
-        task_id: str, _: Any = Depends(require_auth)
+        task_id: str, caller: APIKeyInfo | None = Depends(require_auth)
     ) -> StreamingResponse:
         """
         Subscribe to task output via Server-Sent Events.
@@ -2322,9 +2385,7 @@ def create_a2a_router(
         - done: Task completed (final event)
         Requires authentication when SYNAPSE_AUTH_ENABLED=true.
         """
-        task = task_store.get(task_id)
-        if not task:
-            raise HTTPException(status_code=404, detail="Task not found")
+        task = _get_caller_task(task_id, caller)
 
         async def event_generator() -> "AsyncGenerator[str, None]":
             last_len = 0
@@ -2389,7 +2450,9 @@ def create_a2a_router(
 
     @router.post("/tasks/send-priority", response_model=SendMessageResponse)
     async def send_priority_message(  # noqa: B008
-        request: SendMessageRequest, priority: int = 3, _: Any = Depends(require_auth)
+        request: SendMessageRequest,
+        priority: int = 3,
+        caller: APIKeyInfo | None = Depends(require_auth),
     ) -> SendMessageResponse:
         """
         Send a message with priority (Synapse extension).
@@ -2397,7 +2460,7 @@ def create_a2a_router(
         Priority 5 sends SIGINT before the message for interrupt.
         Requires authentication when SYNAPSE_AUTH_ENABLED=true.
         """
-        return await _send_task_message(request, priority=priority)
+        return await _send_task_message(request, priority=priority, caller=caller)
 
     # --------------------------------------------------------
     # External Agent Management (Google A2A Client)
@@ -2790,7 +2853,7 @@ def create_a2a_router(
 
     @router.get("/reply-stack/list", response_model=ReplyTargetList)
     async def list_reply_targets(
-        _: Any = Depends(require_auth),
+        caller: APIKeyInfo | None = Depends(require_auth),
     ) -> ReplyTargetList:
         """
         List all sender IDs in the reply stack.
@@ -2798,9 +2861,13 @@ def create_a2a_router(
         Returns a list of sender IDs that can be used with --to flag.
         Requires authentication when SYNAPSE_AUTH_ENABLED=true.
         """
-        reply_stack = get_reply_stack()
+        targets = [
+            target
+            for target in get_reply_stack().list_targets()
+            if _caller_can_access_reply(target, caller)
+        ]
         return ReplyTargetList(
-            sender_ids=reply_stack.list_senders(),
+            sender_ids=[target["sender_id"] for target in targets],
             targets=[
                 ReplyTargetSummary(
                     sender_id=target["sender_id"],
@@ -2811,13 +2878,13 @@ def create_a2a_router(
                     message_preview=target.get("message_preview"),
                     received_at=target.get("received_at"),
                 )
-                for target in reply_stack.list_targets()
+                for target in targets
             ],
         )
 
     @router.get("/reply-stack/get", response_model=ReplyTarget)
     async def get_reply_target(
-        sender_id: str | None = None, _: Any = Depends(require_auth)
+        sender_id: str | None = None, caller: APIKeyInfo | None = Depends(require_auth)
     ) -> ReplyTarget:
         """
         Get a reply target without removing it.
@@ -2828,8 +2895,7 @@ def create_a2a_router(
         Returns 404 if no reply targets exist.
         Requires authentication when SYNAPSE_AUTH_ENABLED=true.
         """
-        reply_stack = get_reply_stack()
-        info = reply_stack.get(sender_id) if sender_id else reply_stack.peek_last()
+        info = _find_reply_target(sender_id, caller)
         if not info:
             raise HTTPException(status_code=404, detail="No reply target")
         return ReplyTarget(
@@ -2843,7 +2909,7 @@ def create_a2a_router(
 
     @router.get("/reply-stack/pop", response_model=ReplyTarget)
     async def pop_reply_target(
-        sender_id: str | None = None, _: Any = Depends(require_auth)
+        sender_id: str | None = None, caller: APIKeyInfo | None = Depends(require_auth)
     ) -> ReplyTarget:
         """
         Pop a reply target from the map.
@@ -2855,7 +2921,8 @@ def create_a2a_router(
         Requires authentication when SYNAPSE_AUTH_ENABLED=true.
         """
         reply_stack = get_reply_stack()
-        info = reply_stack.pop(sender_id)
+        target = _find_reply_target(sender_id, caller)
+        info = reply_stack.pop(target["sender_id"]) if target else None
         if not info:
             raise HTTPException(status_code=404, detail="No reply target")
         return ReplyTarget(
@@ -2879,7 +2946,7 @@ def create_a2a_router(
     canvas_store = CanvasStore(db_path=canvas_db)
 
     @router.post("/canvas/cards", status_code=201, response_model=None)
-    async def canvas_post_card(request: Request) -> Any:
+    async def canvas_post_card(request: Request, _: Any = Depends(require_auth)) -> Any:
         """Create or update a Canvas card (proxy to local store)."""
         body = await request.json()
         msg = CanvasMessage.from_dict(body)
@@ -2943,6 +3010,7 @@ def create_a2a_router(
         agent_id: str | None = None,
         search: str | None = None,
         type: str | None = None,
+        _: Any = Depends(require_auth),
     ) -> list[dict[str, Any]]:
         """List Canvas cards."""
         return canvas_store.list_cards(
@@ -2950,7 +3018,9 @@ def create_a2a_router(
         )
 
     @router.get("/canvas/cards/{card_id}")
-    async def canvas_get_card(card_id: str) -> dict[str, Any]:
+    async def canvas_get_card(
+        card_id: str, _: Any = Depends(require_auth)
+    ) -> dict[str, Any]:
         """Get a single Canvas card."""
         card = canvas_store.get_card(card_id)
         if card is None:
@@ -2958,7 +3028,9 @@ def create_a2a_router(
         return card
 
     @router.delete("/canvas/cards/{card_id}")
-    async def canvas_delete_card(card_id: str, request: Request) -> dict[str, str]:
+    async def canvas_delete_card(
+        card_id: str, request: Request, _: Any = Depends(require_auth)
+    ) -> dict[str, str]:
         """Delete a Canvas card."""
         x_agent_id = request.headers.get("X-Agent-Id", "")
         card = canvas_store.get_card(card_id)

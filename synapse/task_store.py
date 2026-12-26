@@ -36,8 +36,13 @@ class TaskStore:
         message: Message,
         context_id: str | None = None,
         metadata: dict[str, Any] | None = None,
+        owner: str | None = None,
     ) -> Task:
-        """Create a new task with optional metadata (including sender info)"""
+        """Create a new task with optional metadata (including sender info).
+
+        ``owner`` is the hash of the API key that created the task, or None
+        for local callers and when authentication is disabled.
+        """
         now = get_iso_timestamp()
         task = Task(
             id=str(uuid4()),
@@ -48,6 +53,7 @@ class TaskStore:
             updated_at=now,
             context_id=context_id,
             metadata=metadata or {},
+            owner=owner,
         )
         with self._lock:
             self._tasks[task.id] = task
@@ -58,11 +64,12 @@ class TaskStore:
         with self._lock:
             return self._tasks.get(task_id)
 
-    def get_by_prefix(self, prefix: str) -> Task | None:
+    def get_by_prefix(self, prefix: str, owner: str | None = None) -> Task | None:
         """Get a task by ID prefix (for --reply-to with short IDs).
 
         Args:
             prefix: Full UUID or prefix (e.g., "54241e7e" from PTY display)
+            owner: If set, only match tasks created by this API key hash
 
         Returns:
             Task if exactly one match found, None if no match
@@ -72,14 +79,19 @@ class TaskStore:
         """
         prefix_lower = prefix.lower()
         with self._lock:
+            candidates = {
+                task_id: task
+                for task_id, task in self._tasks.items()
+                if owner is None or task.owner == owner
+            }
             # Exact match first
-            if prefix_lower in self._tasks:
-                return self._tasks[prefix_lower]
+            if prefix_lower in candidates:
+                return candidates[prefix_lower]
 
             # Prefix match
             matches = [
                 task
-                for task_id, task in self._tasks.items()
+                for task_id, task in candidates.items()
                 if task_id.lower().startswith(prefix_lower)
             ]
 
@@ -216,12 +228,17 @@ class TaskStore:
             task.updated_at = get_iso_timestamp()
             return task
 
-    def list_tasks(self, context_id: str | None = None) -> list[Task]:
-        """List all tasks, optionally filtered by context"""
+    def list_tasks(
+        self, context_id: str | None = None, owner: str | None = None
+    ) -> list[Task]:
+        """List all tasks, optionally filtered by context and owner"""
         with self._lock:
-            if context_id:
-                return [t for t in self._tasks.values() if t.context_id == context_id]
-            return list(self._tasks.values())
+            return [
+                t
+                for t in self._tasks.values()
+                if (not context_id or t.context_id == context_id)
+                and (owner is None or t.owner == owner)
+            ]
 
 
 # Global task store

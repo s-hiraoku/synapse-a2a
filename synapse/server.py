@@ -9,9 +9,11 @@ from typing import Any
 
 import uvicorn
 import yaml
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI
 
 from synapse.a2a_compat import create_a2a_router
+from synapse.auth import load_auth_config, require_auth
+from synapse.browser_guard import BrowserGuardMiddleware
 from synapse.controller import TerminalController
 from synapse.logging_config import setup_logging
 from synapse.registry import AgentRegistry, resolve_uds_path
@@ -270,12 +272,18 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
 
 
 # Global app instance for standalone mode
+def _skips_auth(loopback: bool) -> bool:
+    config = load_auth_config()
+    return not config.enabled or (loopback and config.allow_localhost)
+
+
 app = FastAPI(
     title="Synapse A2A Server",
     description="CLI agent wrapper with Google A2A protocol compatibility",
     version="1.0.0",
     lifespan=lifespan,
 )
+app.add_middleware(BrowserGuardMiddleware, skips_auth=_skips_auth)
 
 
 def create_app(
@@ -294,9 +302,10 @@ def create_app(
         description="CLI agent wrapper with Google A2A protocol compatibility",
         version="1.0.0",
     )
+    new_app.add_middleware(BrowserGuardMiddleware, skips_auth=_skips_auth)
 
     @new_app.get("/status", tags=["Synapse Original"])
-    async def get_status() -> dict:
+    async def get_status(_: Any = Depends(require_auth)) -> dict:
         """Get agent status (Synapse original API)"""
         if not ctrl:
             return {"status": "NOT_STARTED", "context": ""}
@@ -325,7 +334,7 @@ def create_app(
 
 
 @app.get("/status")
-async def get_status() -> dict:
+async def get_status(_: Any = Depends(require_auth)) -> dict:
     """Get the current status of the agent and recent output context."""
     if not controller:
         return {"status": "NOT_STARTED", "context": ""}
