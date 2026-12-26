@@ -272,9 +272,9 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
 
 
 # Global app instance for standalone mode
-def _trusts_localhost() -> bool:
+def _skips_auth(loopback: bool) -> bool:
     config = load_auth_config()
-    return not config.enabled or config.allow_localhost
+    return not config.enabled or (loopback and config.allow_localhost)
 
 
 app = FastAPI(
@@ -283,7 +283,7 @@ app = FastAPI(
     version="1.0.0",
     lifespan=lifespan,
 )
-app.add_middleware(BrowserGuardMiddleware, trusts_localhost=_trusts_localhost)
+app.add_middleware(BrowserGuardMiddleware, skips_auth=_skips_auth)
 
 
 def create_app(
@@ -302,7 +302,7 @@ def create_app(
         description="CLI agent wrapper with Google A2A protocol compatibility",
         version="1.0.0",
     )
-    new_app.add_middleware(BrowserGuardMiddleware, trusts_localhost=_trusts_localhost)
+    new_app.add_middleware(BrowserGuardMiddleware, skips_auth=_skips_auth)
 
     @new_app.get("/status", tags=["Synapse Original"])
     async def get_status(_: Any = Depends(require_auth)) -> dict:

@@ -553,6 +553,18 @@ def _caller_can_access_reply(
     return task is not None and task.owner == caller.key_hash
 
 
+def _find_reply_target(
+    sender_id: str | None, caller: APIKeyInfo | None
+) -> dict[str, Any] | None:
+    """Return the newest reply target the caller may access."""
+    for target in reversed(get_reply_stack().list_targets()):
+        if sender_id and target["sender_id"] != sender_id:
+            continue
+        if _caller_can_access_reply(target, caller):
+            return target
+    return None
+
+
 def _find_active_working_task() -> Task | None:
     """Return the current active working task, if any.
 
@@ -2883,9 +2895,8 @@ def create_a2a_router(
         Returns 404 if no reply targets exist.
         Requires authentication when SYNAPSE_AUTH_ENABLED=true.
         """
-        reply_stack = get_reply_stack()
-        info = reply_stack.get(sender_id) if sender_id else reply_stack.peek_last()
-        if not info or not _caller_can_access_reply(info, caller):
+        info = _find_reply_target(sender_id, caller)
+        if not info:
             raise HTTPException(status_code=404, detail="No reply target")
         return ReplyTarget(
             sender_endpoint=info.get("sender_endpoint"),
@@ -2910,10 +2921,8 @@ def create_a2a_router(
         Requires authentication when SYNAPSE_AUTH_ENABLED=true.
         """
         reply_stack = get_reply_stack()
-        target = reply_stack.get(sender_id) if sender_id else reply_stack.peek_last()
-        if not target or not _caller_can_access_reply(target, caller):
-            raise HTTPException(status_code=404, detail="No reply target")
-        info = reply_stack.pop(sender_id)
+        target = _find_reply_target(sender_id, caller)
+        info = reply_stack.pop(target["sender_id"]) if target else None
         if not info:
             raise HTTPException(status_code=404, detail="No reply target")
         return ReplyTarget(

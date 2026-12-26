@@ -160,6 +160,19 @@ def test_reply_stack_hides_other_callers(remote, local, task_a):
     assert local.get("/reply-stack/pop").json()["message_preview"] == "PIN-A"
 
 
+def test_reply_stack_defaults_to_newest_accessible_entry(remote, task_a):
+    task_store.update_status(task_a, "completed")
+    task_b = remote.post("/tasks/send", json=body(), headers=B).json()["task"]["id"]
+    for name, task_id in (("agent-a", task_a), ("agent-b", task_b)):
+        get_reply_stack().set(
+            name, {"receiver_task_id": task_id, "message_preview": name}
+        )
+    for action in ("get", "pop"):
+        response = remote.get(f"/reply-stack/{action}", headers=A)
+        assert response.json()["message_preview"] == "agent-a"
+    assert get_reply_stack().list_senders() == ["agent-b"]
+
+
 @pytest.mark.parametrize(
     ("method", "path"),
     [

@@ -35,16 +35,16 @@ def _hostname(netloc: str) -> str | None:
 class BrowserGuardMiddleware:
     """Reject cross-site writes and DNS rebinding with a 403.
 
-    ``trusts_localhost`` says whether localhost callers skip authentication.
-    When they do not, a foreign ``Host`` header is allowed, so that a reverse
-    proxy on this machine can forward the public host name.
+    ``skips_auth`` gets whether the client address is loopback, and returns
+    whether that caller needs no API key. A caller that needs one may use any
+    ``Host``, so that a reverse proxy can forward the public host name.
     """
 
     def __init__(
-        self, app: ASGIApp, trusts_localhost: Callable[[], bool] = lambda: True
+        self, app: ASGIApp, skips_auth: Callable[[bool], bool] = lambda _: True
     ) -> None:
         self.app = app
-        self.trusts_localhost = trusts_localhost
+        self.skips_auth = skips_auth
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] == "http" and (reason := self._reject_reason(scope)):
@@ -57,13 +57,15 @@ class BrowserGuardMiddleware:
         headers = Headers(scope=scope)
         host = headers.get("host", "")
 
-        # DNS rebinding: a foreign name that resolves to 127.0.0.1
+        # DNS rebinding: a foreign name that resolves to 127.0.0.1. For local
+        # connections Uvicorn replaces the client address with X-Forwarded-For,
+        # which a page can set, so that header also counts as local.
         client = scope.get("client")
+        loopback = client is not None and _is_loopback(client[0])
         if (
-            client
-            and _is_loopback(client[0])
+            (loopback or "x-forwarded-for" in headers)
             and not _is_loopback(_hostname(host))
-            and self.trusts_localhost()
+            and self.skips_auth(loopback)
         ):
             return "Host not allowed"
 

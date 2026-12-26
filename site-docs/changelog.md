@@ -8,10 +8,10 @@ For the complete changelog, see [CHANGELOG.md on GitHub](https://github.com/s-hi
 
 The 0.36.0 release closes several security issues in how agent and Canvas servers accept requests. Upgrading is recommended for everyone.
 
-- **Security**: `synapse <agent>`, the Canvas server, and the gRPC server now listen on `127.0.0.1` instead of all interfaces. To accept connections from another machine, run `python -m synapse.server --profile <profile> --port <port> --host 0.0.0.0` with authentication enabled, or use an SSH tunnel. Restart running agents and run `synapse canvas restart` after upgrading, because processes that are already running keep the old address.
-- **Security**: With authentication enabled, a task can be read, listed, changed, or replied to only with the API key that created it, or from localhost. Other keys get `404`. A remote caller can no longer add to a finished task through `in_reply_to` (`409`).
-- **Security**: `GET /status` and the `/canvas/cards` endpoints of the agent server now require an API key when authentication is enabled.
-- **Security**: The Canvas and agent servers reject requests that other websites make through the user's browser: cross-origin writes, and localhost connections with a foreign `Host` header (DNS rebinding), get `403`.
+- **Security**: `synapse <agent>`, the Canvas server, and the gRPC server now listen on `127.0.0.1` instead of all interfaces. To accept connections from another machine, run `python -m synapse.server --profile <profile> --port <port> --host 0.0.0.0` with authentication and TLS (`--ssl-cert`, `--ssl-key`), or use an SSH tunnel. Restart running agents and run `synapse canvas restart` after upgrading, because processes that are already running keep the old address.
+- **Security**: With authentication enabled, a task can be read, listed, changed, or replied to only with the API key that created it, or from localhost unless `SYNAPSE_ALLOW_LOCALHOST=false`. Other keys get `404`. A remote caller can no longer add to a finished task through `in_reply_to` (`409`).
+- **Security**: `GET /status` and the `/canvas/cards` endpoints of the agent server now require an API key when authentication is enabled, except from localhost by default.
+- **Security**: The Canvas and agent servers reject requests that other websites make through the user's browser: cross-origin writes, and unauthenticated local requests with a foreign `Host` header (DNS rebinding), get `403`.
 - **Security**: Documented that one agent session serves one trusted user: the terminal and the agent's memory are shared between API keys.
 - **Added**: Workflow DAG scheduling and a Canvas workflow editor, saved agent defaults and roles, probabilistic recall, project learnings, and shared session handoff (#726)
 - **Fixed**: Subworkflow steps in background runs, and path traversal in role template names (#728)
