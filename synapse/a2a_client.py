@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import threading
 import time
 from collections.abc import Callable
@@ -31,6 +32,22 @@ if TYPE_CHECKING:
     from synapse.registry import AgentRegistry
 
 logger = logging.getLogger(__name__)
+
+# An alias becomes a file name inside the registry directory, so it must
+# never contain path separators or dots. Card names are untrusted input.
+_ALIAS_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]*$")
+
+
+def _validate_alias(alias: str) -> str:
+    """Return ``alias`` if it is safe to use as a registry file name."""
+    if not _ALIAS_PATTERN.match(alias):
+        raise ValueError(
+            f"Invalid agent alias {alias!r}: use only letters, digits, "
+            "'-' and '_', starting with a letter or digit. "
+            "Pass an explicit alias with --alias if the agent name "
+            "cannot be used as one."
+        )
+    return alias
 
 
 def _resolve_polling_endpoint(
@@ -74,6 +91,7 @@ class ExternalAgent:
         if not self.alias:
             # Generate alias from name (lowercase, no spaces)
             self.alias = self.name.lower().replace(" ", "-").replace("_", "-")
+        _validate_alias(self.alias)
 
 
 @dataclass
@@ -152,25 +170,55 @@ class ExternalAgentRegistry:
                 ) as e:
                     print(f"Warning: Failed to load {file}: {e}")
 
+    def _agent_file(self, alias: str) -> Path:
+        """Return the registry file for ``alias``, rejecting unsafe names."""
+        _validate_alias(alias)
+        file_path = self.registry_dir / f"{alias}.json"
+        if file_path.resolve().parent != self.registry_dir.resolve():
+            raise ValueError(f"Invalid agent alias {alias!r}")
+        return file_path
+
     def _save(self, agent: ExternalAgent) -> None:
         """Save agent to disk"""
-        file_path = self.registry_dir / f"{agent.alias}.json"
+        file_path = self._agent_file(agent.alias)
         with open(file_path, "w") as f:
             json.dump(asdict(agent), f, indent=2)
 
     def add(self, agent: ExternalAgent) -> bool:
-        """Add an external agent"""
+        """
+        Add an external agent.
+
+        Refuses to replace an existing alias that points at a different
+        URL, so a newly discovered agent cannot silently take over the
+        alias of a registered one. Remove the old agent first to
+        re-point an alias intentionally.
+        """
         with self._lock:
-            self._cache[agent.alias] = agent
+            self._agent_file(agent.alias)  # validate before touching state
+            existing = self._cache.get(agent.alias)
+            if existing is not None and existing.url.rstrip("/") != agent.url.rstrip(
+                "/"
+            ):
+                print(
+                    f"Warning: alias '{agent.alias}' is already registered "
+                    f"for {existing.url}; refusing to replace it with "
+                    f"{agent.url}. Remove it first or use a different "
+                    "--alias."
+                )
+                return False
             self._save(agent)
+            self._cache[agent.alias] = agent
             return True
 
     def remove(self, alias: str) -> bool:
         """Remove an external agent"""
         with self._lock:
+            try:
+                file_path = self._agent_file(alias)
+            except ValueError:
+                return False
             if alias in self._cache:
                 del self._cache[alias]
-                file_path = self.registry_dir / f"{alias}.json"
                 if file_path.exists():
                     file_path.unlink()
                 return True
@@ -232,6 +280,23 @@ class A2AClient:
 
             card = response.json()
 
+            # There is no trusted-key store to verify card signatures
+            # against, so never accept a card silently: say plainly
+            # that its signature was not verified, whether the card
+            # carries one or not.
+            if card.get("signatures"):
+                print(
+                    "Warning: agent card signature was not verified "
+                    "(no trusted keys configured). Only add agents "
+                    "from URLs you trust."
+                )
+            else:
+                print(
+                    "Warning: agent card has no signature and its "
+                    "signature was not verified. Only add agents "
+                    "from URLs you trust."
+                )
+
             agent = ExternalAgent(
                 name=card.get("name", "Unknown"),
                 url=card.get("url", url),
@@ -241,11 +306,17 @@ class A2AClient:
                 alias=alias or card.get("name", "agent").lower().replace(" ", "-"),
             )
 
-            # Register the agent
-            self.registry.add(agent)
+            # Register the agent. Registration can be refused when the
+            # alias already belongs to a different agent.
+            if not self.registry.add(agent):
+                print(f"Failed to register agent from {url}")
+                return None
 
             return agent
 
+        except ValueError as e:
+            print(f"Failed to discover agent at {url}: {e}")
+            return None
         except requests.exceptions.RequestException as e:
             print(f"Failed to discover agent at {url}: {e}")
             return None

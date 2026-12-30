@@ -84,3 +84,12 @@ def test_threshold_check_uses_original_length(tmp_path: Path) -> None:
     written = file_path.read_text(encoding="utf-8")
     assert "\x1b" not in written
     assert written == "x" * 30
+
+
+def test_escapes_invisible_unicode(tmp_path: Path) -> None:
+    """Invisible characters are stored in visible escaped form."""
+    store = _store(tmp_path)
+    file_path = store.store_message("task-006", "a\u200bb\U000e0041c")
+
+    written = file_path.read_text(encoding="utf-8")
+    assert written == "a\\u200bb\\U000e0041c"

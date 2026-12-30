@@ -11,6 +11,8 @@
 
 > A framework that enables inter-agent collaboration via the Google A2A Protocol while keeping CLI agents (Claude Code, Codex, Gemini, OpenCode, GitHub Copilot CLI) **exactly as they are**
 
+> **⚠️ Maintenance status:** This project is no longer actively maintained, and new use is not recommended. Security fixes may still be released at the maintainer's discretion, but no fix timeline is guaranteed. Existing users should evaluate alternatives and pin versions deliberately.
+
 ## Quick Start
 
 This golden path starts two background agents and sends one visible cross-agent message in four commands.

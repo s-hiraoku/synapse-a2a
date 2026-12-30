@@ -25,6 +25,8 @@ except ImportError:
     GRPC_AVAILABLE = False
     a2a_pb2_grpc = None  # type: ignore[assignment]
 
+from synapse._pty_sanitize import escape_invisible_characters
+
 logger = logging.getLogger(__name__)
 
 
@@ -142,7 +144,9 @@ class GrpcServicer(_ServicerBase):  # type: ignore[misc, unused-ignore]
         # Send to PTY
         try:
             sender_id = (metadata or {}).get("sender", {}).get("sender_id", "unknown")
-            prefixed_content = f"[A2A:{task['id'][:8]}:{sender_id}] {message_text}"
+            prefixed_content = escape_invisible_characters(
+                f"[A2A:{task['id'][:8]}:{sender_id}] {message_text}"
+            )
             self.controller.write(prefixed_content, submit_seq=self.submit_seq)
         except (OSError, RuntimeError) as e:
             self._update_task_status(task["id"], "failed")
