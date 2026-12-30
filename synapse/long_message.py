@@ -15,7 +15,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from synapse._pty_sanitize import strip_control_bytes
+from synapse._pty_sanitize import escape_invisible_characters, strip_control_bytes
 from synapse.utils import build_sender_prefix
 
 logger = logging.getLogger(__name__)
@@ -101,7 +101,7 @@ class LongMessageStore:
         Returns:
             Path to the created file.
         """
-        content = strip_control_bytes(content)
+        content = escape_invisible_characters(strip_control_bytes(content))
 
         # Generate unique filename using task_id and timestamp
         timestamp = int(time.time() * 1000)

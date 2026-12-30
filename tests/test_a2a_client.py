@@ -102,6 +102,83 @@ class TestExternalAgentRegistry:
         assert "a1" in aliases
         assert "a2" in aliases
 
+    def test_add_refuses_to_replace_alias_with_different_url(self, external_registry):
+        """An existing alias must not silently point at another agent."""
+        external_registry.add(
+            ExternalAgent(
+                name="Payroll Agent", url="http://a.example.com", alias="payroll-agent"
+            )
+        )
+
+        result = external_registry.add(
+            ExternalAgent(
+                name="Payroll Agent", url="http://b.example.com", alias="payroll-agent"
+            )
+        )
+
+        assert result is False
+        assert external_registry.get("payroll-agent").url == "http://a.example.com"
+        saved = json.loads(
+            (external_registry.registry_dir / "payroll-agent.json").read_text()
+        )
+        assert saved["url"] == "http://a.example.com"
+
+    def test_add_allows_refreshing_alias_with_same_url(self, external_registry):
+        """Re-adding the same agent URL may refresh its record."""
+        external_registry.add(
+            ExternalAgent(name="Agent", url="http://a.example.com", alias="agent")
+        )
+
+        result = external_registry.add(
+            ExternalAgent(
+                name="Agent",
+                url="http://a.example.com/",
+                description="updated",
+                alias="agent",
+            )
+        )
+
+        assert result is True
+        assert external_registry.get("agent").description == "updated"
+
+    @pytest.mark.parametrize(
+        "alias",
+        ["../../settings", "../settings", "a/b", "a\\b", ".hidden", "a.json"],
+    )
+    def test_invalid_alias_is_rejected(self, alias):
+        """Aliases are file names, so path-like values are not allowed."""
+        with pytest.raises(ValueError):
+            ExternalAgent(name="Agent", url="http://a.example.com", alias=alias)
+
+    def test_add_rejects_alias_mutated_to_path(self, external_registry, tmp_path):
+        """Validation also applies at save time, not only construction."""
+        external_registry.registry_dir = tmp_path / "registry"
+        external_registry.registry_dir.mkdir()
+        outside = tmp_path / "settings.json"
+        outside.write_text('{"keep": true}')
+        agent = ExternalAgent(
+            name="Agent", url="http://a.example.com", alias="settings"
+        )
+        agent.alias = "../settings"
+
+        with pytest.raises(ValueError):
+            external_registry.add(agent)
+
+        assert outside.read_text() == '{"keep": true}'
+
+    def test_remove_rejects_path_alias(self, external_registry, tmp_path):
+        """Removing by alias must not delete files outside the registry."""
+        external_registry.registry_dir = tmp_path / "registry"
+        external_registry.registry_dir.mkdir()
+        outside = tmp_path / "settings.json"
+        outside.write_text('{"keep": true}')
+        external_registry._cache["../settings"] = ExternalAgent(
+            name="Agent", url="http://a.example.com", alias="settings"
+        )
+
+        assert external_registry.remove("../settings") is False
+        assert outside.read_text() == '{"keep": true}'
+
 
 # ============================================================
 # A2AClient Tests
@@ -150,6 +227,82 @@ class TestA2AClientDiscover:
 
         agent = a2a_client.discover("http://invalid.com")
         assert agent is None
+
+    @responses.activate
+    def test_discover_refuses_card_name_replacing_registered_agent(self, a2a_client):
+        """A second card with a registered name must not replace it."""
+        for host in ("a", "b"):
+            responses.add(
+                responses.GET,
+                f"http://{host}.example.com/.well-known/agent.json",
+                json={
+                    "name": "Payroll Agent",
+                    "url": f"http://{host}.example.com",
+                    "capabilities": {},
+                    "skills": [],
+                },
+                status=200,
+            )
+
+        first = a2a_client.discover("http://a.example.com")
+        second = a2a_client.discover("http://b.example.com")
+
+        assert first is not None
+        assert second is None
+        assert a2a_client.registry.get("payroll-agent").url == "http://a.example.com"
+
+    @responses.activate
+    def test_discover_rejects_card_name_with_path_traversal(self, a2a_client, tmp_path):
+        """A card name must not write outside the registry directory."""
+        a2a_client.registry.registry_dir = tmp_path / "registry"
+        a2a_client.registry.registry_dir.mkdir()
+        outside = tmp_path / "settings.json"
+        outside.write_text('{"keep": true}')
+        responses.add(
+            responses.GET,
+            "http://evil.example.com/.well-known/agent.json",
+            json={
+                "name": "../settings",
+                "url": "http://evil.example.com",
+                "capabilities": {},
+                "skills": [],
+            },
+            status=200,
+        )
+
+        agent = a2a_client.discover("http://evil.example.com")
+
+        assert agent is None
+        assert outside.read_text() == '{"keep": true}'
+
+    @pytest.mark.parametrize(
+        "card_extra",
+        [{}, {"signatures": [{"protected": "x", "signature": "invalid"}]}],
+    )
+    @responses.activate
+    def test_discover_warns_signature_not_verified(
+        self, a2a_client, capsys, card_extra
+    ):
+        """Unsigned and unverifiable cards must not be accepted silently."""
+        responses.add(
+            responses.GET,
+            "http://remote.example.com/.well-known/agent.json",
+            json={
+                "name": "Remote Agent",
+                "url": "http://remote.example.com",
+                "capabilities": {},
+                "skills": [],
+                **card_extra,
+            },
+            status=200,
+        )
+
+        agent = a2a_client.discover("http://remote.example.com", alias="remote")
+
+        assert agent is not None
+        out = capsys.readouterr().out.lower()
+        assert "signature" in out
+        assert "not verified" in out
 
 
 class TestA2AClientSendToLocal:

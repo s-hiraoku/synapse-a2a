@@ -28,6 +28,31 @@ _RESIDUAL_CONTROL_RE = re.compile(
 )
 
 
+# Invisible/format characters that can hide instructions from a human
+# reader while remaining visible to a model: zero-width and bidi
+# controls, word joiners, BOM, soft hyphen, Arabic letter mark, and the
+# Unicode tag block (U+E0000-U+E007F) used for invisible payloads.
+_INVISIBLE_RE = re.compile(
+    "[\u00ad\u061c\u180e\u200b-\u200f\u202a-\u202e"
+    "\u2060-\u2064\u2066-\u206f\ufeff\U000e0000-\U000e007f]"
+)
+
+
+def escape_invisible_characters(text: str) -> str:
+    """Replace invisible Unicode characters with visible ``\\uXXXX`` form.
+
+    Applied before remote message text is written to a terminal or a
+    long-message file, so hidden instructions cannot reach the model
+    without also being visible to the user.
+    """
+
+    def _escape(match: re.Match[str]) -> str:
+        code = ord(match.group(0))
+        return f"\\u{code:04x}" if code <= 0xFFFF else f"\\U{code:08x}"
+
+    return _INVISIBLE_RE.sub(_escape, text)
+
+
 def strip_control_bytes(text: str) -> str:
     """Remove residual CSI/OSC fragments and C0/C1 control bytes.
 

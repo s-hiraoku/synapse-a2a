@@ -205,6 +205,18 @@ class TestFormatA2AMessage:
         )
         assert result == "A2A: Check [REPLY EXPECTED] marker"
 
+    def test_invisible_unicode_is_escaped(self):
+        """Invisible characters must reach the agent in visible form."""
+        result = format_a2a_message("a\u200bb\U000e0041c\u202ed\ufeffe")
+        assert result == "A2A: a\\u200bb\\U000e0041c\\u202ed\\ufeffe"
+        for ch in ("\u200b", "\U000e0041", "\u202e", "\ufeff"):
+            assert ch not in result
+
+    def test_visible_unicode_is_preserved(self):
+        """Ordinary text, including Japanese and emoji, is unchanged."""
+        result = format_a2a_message("こんにちは 🐾")
+        assert result == "A2A: こんにちは 🐾"
+
 
 class TestGetIsoTimestamp:
     """Tests for get_iso_timestamp function."""

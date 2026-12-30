@@ -13,6 +13,8 @@ from pathlib import Path
 from typing import Any, TypeGuard
 from uuid import uuid4
 
+from synapse._pty_sanitize import escape_invisible_characters
+
 # Matches a leading [REPLY EXPECTED] marker (with optional trailing whitespace)
 _REPLY_EXPECTED_PREFIX = re.compile(r"^\[REPLY EXPECTED\]\s*")
 
@@ -166,8 +168,11 @@ def format_a2a_message(
         # Strip any existing leading [REPLY EXPECTED] to prevent duplication
         # (LLMs sometimes echo the marker back in their content)
         content = _REPLY_EXPECTED_PREFIX.sub("", content)
-        return f"A2A: {sender_prefix}[REPLY EXPECTED] {content}"
-    return f"A2A: {sender_prefix}{content}"
+        formatted = f"A2A: {sender_prefix}[REPLY EXPECTED] {content}"
+    else:
+        formatted = f"A2A: {sender_prefix}{content}"
+    # Remote text must not hide instructions in invisible characters.
+    return escape_invisible_characters(formatted)
 
 
 def get_iso_timestamp() -> str:

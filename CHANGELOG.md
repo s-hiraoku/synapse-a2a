@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.36.1] - 2026-12-30
+
+Final maintenance release. This project is no longer actively maintained and new use is not recommended; the PyPI project will be archived after this release.
+
+### Security
+
+- External agent registration now validates aliases, refuses to replace a registered alias that points at a different URL, and warns that agent card signatures are not verified.
+- Remote messages are no longer delivered to the terminal while the agent is waiting for a permission decision.
+- Invisible Unicode characters in remote messages are escaped into visible form before delivery.
+
 ## [0.36.0] - 2026-12-26
 
 This release closes several security issues in how agent and Canvas servers accept requests. Upgrading is recommended for everyone.
@@ -3729,7 +3739,8 @@ See v0.3.14 for reply PTY injection, CURRENT column, and history default changes
 - External agent connectivity vision document
 - PyPI publishing instructions
 
-[Unreleased]: https://github.com/s-hiraoku/synapse-a2a/compare/v0.36.0...HEAD
+[Unreleased]: https://github.com/s-hiraoku/synapse-a2a/compare/v0.36.1...HEAD
+[0.36.1]: https://github.com/s-hiraoku/synapse-a2a/compare/v0.36.0...v0.36.1
 [0.36.0]: https://github.com/s-hiraoku/synapse-a2a/compare/v0.35.0...v0.36.0
 [0.35.0]: https://github.com/s-hiraoku/synapse-a2a/compare/v0.34.0...v0.35.0
 [0.34.0]: https://github.com/s-hiraoku/synapse-a2a/compare/v0.33.0...v0.34.0

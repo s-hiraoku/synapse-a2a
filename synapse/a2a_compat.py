@@ -1555,6 +1555,26 @@ def create_a2a_router(
                     ) from exc
                 return SendMessageResponse(task=updated_escalation)
 
+        # Never type a remote message into the terminal while the agent
+        # is waiting on a permission dialog: the text (and its submit
+        # key) would be consumed by the dialog and could approve the
+        # pending action. Permission decisions go through the dedicated
+        # /permission/approve|deny endpoints instead.
+        if controller is not None and any(
+            task.status == "input_required"
+            and isinstance((task.metadata or {}).get("permission"), dict)
+            for task in task_store.list_tasks()
+        ):
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    "Agent is waiting for a permission decision; "
+                    "message not delivered. Retry after the dialog "
+                    "is resolved."
+                ),
+                headers={"Retry-After": "2"},
+            )
+
         if in_reply_to:
             # Support prefix match for short IDs from PTY display
             try:
